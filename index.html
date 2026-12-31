@@ -514,6 +514,12 @@
     box-shadow: 0 6px 20px rgba(239, 71, 111, 0.35);
   }
 
+  .btn-continue {
+    background: linear-gradient(180deg, #ffe07d 0%, #f5c542 100%);
+    color: #0b1320;
+    box-shadow: 0 6px 20px rgba(245, 197, 66, 0.35);
+  }
+
   .btn-real { background: linear-gradient(180deg, #10e8b0 0%, #05b386 100%); color: #062119; }
   .btn-fake { background: linear-gradient(180deg, #ff5c82 0%, #d92b55 100%); color: #fff; }
   .btn-neutral { background: rgba(255,255,255,0.1); color: #e2e8f0; }
@@ -726,7 +732,7 @@
 
 <canvas id="confettiCanvas"></canvas>
 
-<!-- Inputs ocultos para importar arquivos no Android/Navegador -->
+<!-- Inputs ocultos para importar arquivos no Android/iPhone/Navegador -->
 <input type="file" id="hiddenAudioInput" accept="audio/*" style="display:none;">
 <input type="file" id="hiddenBackupInput" accept=".zip,application/zip" style="display:none;">
 
@@ -740,7 +746,10 @@
     <p class="menu-subtitle">Personalize os áudios e comece a diversão!</p>
 
     <div class="menu-buttons">
-      <button class="action-btn btn-real" onclick="openConfigScreen()">▶️ INICIAR JOGO</button>
+      <button class="action-btn btn-continue" id="btnContinueSaved" style="display:none;" onclick="continueSavedGame()">
+        ▶️ CONTINUAR PARTIDA
+      </button>
+      <button class="action-btn btn-real" onclick="openConfigScreen()">🆕 INICIAR NOVO JOGO</button>
       <button class="action-btn btn-neutral" onclick="openAudioSettings()">⚙️ CONFIGURAÇÕES DE ÁUDIO</button>
     </div>
   </div>
@@ -751,7 +760,7 @@
      ========================================================= -->
 <div class="screen-overlay hidden" id="configScreen">
   <div class="menu-card">
-    <h2 class="menu-title" style="font-size: 26px; margin-bottom: 6px;">Configurar Partida</h2>
+    <h2 class="menu-title" style="font-size: 26px; margin-bottom: 6px;">Novo Jogo</h2>
     <p class="menu-subtitle" style="margin-bottom: 20px;">Defina o tema e os tempos em segundos</p>
 
     <form class="config-form" onsubmit="event.preventDefault(); startConfiguredGame();">
@@ -776,7 +785,7 @@
       </div>
 
       <div class="menu-buttons" style="margin-top: 8px;">
-        <button type="submit" class="action-btn btn-real">🚀 COMEÇAR PARTIDA</button>
+        <button type="submit" class="action-btn btn-real">🚀 COMEÇAR NOVO JOGO</button>
         <button type="button" class="action-btn btn-neutral" onclick="backToStartMenu()">← Voltar</button>
       </div>
     </form>
@@ -898,7 +907,7 @@
     <div class="modal-actions">
       <button class="action-btn btn-real" onclick="continueGame()">▶️ CONTINUAR DE ONDE PAROU</button>
       <button class="action-btn btn-fake" onclick="resetGame()">🔄 REINICIAR NOVO JOGO</button>
-      <button class="action-btn btn-neutral" onclick="goToConfigFromModal()">⚙️ VOLTAR AO MENU</button>
+      <button class="action-btn btn-neutral" onclick="goToMenuFromModal()">⚙️ VOLTAR AO MENU</button>
     </div>
   </div>
 </div>
@@ -983,7 +992,8 @@ let appState = {
   reveal_sec: 3,
   numbers: {},
   effects: {},
-  random_phrases: []
+  random_phrases: [],
+  saved_game: null
 };
 
 const gameConfig = {
@@ -996,6 +1006,7 @@ const gameConfig = {
 let activeAudioPlayers = {};
 
 async function saveState() {
+  if (!db) return;
   await dbPut('meta', 'config', appState);
 }
 
@@ -1013,7 +1024,46 @@ function syncInputsFromState() {
   document.getElementById('inputSpinTime').value = appState.spin_sec ?? 4;
   document.getElementById('inputRollTime').value = appState.roll_sec ?? 2;
   document.getElementById('inputRevealTime').value = appState.reveal_sec ?? 3;
+  updateContinueButton();
 }
+
+function updateContinueButton() {
+  const btn = document.getElementById('btnContinueSaved');
+  const sg = appState.saved_game;
+  if (sg && sg.active) {
+    const count = (sg.drawn || []).length;
+    btn.style.display = 'block';
+    btn.textContent = `▶️ CONTINUAR PARTIDA (${count} / 75)`;
+  } else {
+    btn.style.display = 'none';
+  }
+}
+
+async function persistActiveGame() {
+  appState.saved_game = {
+    active: true,
+    theme: gameConfig.theme,
+    spin_sec: gameConfig.spinDurationMs / 1000,
+    roll_sec: gameConfig.rollDurationMs / 1000,
+    reveal_sec: gameConfig.revealDurationMs / 1000,
+    available: available,
+    drawn: drawn,
+    trayBall: trayBall
+  };
+  updateContinueButton();
+  await saveState();
+}
+
+// Aviso ao tentar fechar/atualizar a aba com partida em andamento
+window.addEventListener('beforeunload', (e) => {
+  const inGame = document.getElementById('startMenuScreen').classList.contains('hidden') &&
+                 document.getElementById('configScreen').classList.contains('hidden') &&
+                 document.getElementById('audioSettingsScreen').classList.contains('hidden');
+  if (inGame && drawn.length > 0) {
+    e.preventDefault();
+    e.returnValue = '';
+  }
+});
 
 async function playMediaFile(relPath, key = 'sfx', loop = false, onEnded = null) {
   stopMedia(key);
@@ -1248,7 +1298,8 @@ document.getElementById('hiddenBackupInput').addEventListener('change', async (e
       reveal_sec: newCfg.reveal_sec ?? 3,
       numbers: newCfg.numbers || {},
       effects: newCfg.effects || {},
-      random_phrases: newCfg.random_phrases || []
+      random_phrases: newCfg.random_phrases || [],
+      saved_game: newCfg.saved_game || null
     };
     await saveState();
     syncInputsFromState();
@@ -1276,6 +1327,7 @@ function closeAudioSettings() {
   stopAllMedia();
   document.getElementById('audioSettingsScreen').classList.add('hidden');
   document.getElementById('startMenuScreen').classList.remove('hidden');
+  updateContinueButton();
 }
 
 function switchTab(tab) {
@@ -1413,8 +1465,38 @@ function renderEffectsList() {
 }
 
 // ==========================================================
-// NAVEGAÇÃO MENU -> CONFIGURAÇÃO -> JOGO
+// NAVEGAÇÃO MENU -> CONTINUAR / NOVO JOGO
 // ==========================================================
+function continueSavedGame() {
+  const sg = appState.saved_game;
+  if (!sg || !sg.active) return;
+
+  gameConfig.theme = sg.theme || appState.theme || 'Bingo Goiano • Edição Raiz';
+  gameConfig.spinDurationMs = (sg.spin_sec ?? appState.spin_sec ?? 4) * 1000;
+  gameConfig.rollDurationMs = (sg.roll_sec ?? appState.roll_sec ?? 2) * 1000;
+  gameConfig.revealDurationMs = (sg.reveal_sec ?? appState.reveal_sec ?? 3) * 1000;
+
+  document.getElementById('gameTitle').textContent = gameConfig.theme;
+  document.title = gameConfig.theme;
+
+  available = Array.isArray(sg.available) ? [...sg.available] : [];
+  drawn = Array.isArray(sg.drawn) ? [...sg.drawn] : [];
+  trayBall = sg.trayBall ?? null;
+
+  document.querySelectorAll('.cell').forEach(c => c.classList.remove('drawn', 'latest'));
+  drawn.forEach((n, idx) => {
+    const cell = document.getElementById(`cell-${n}`);
+    if (cell) {
+      cell.classList.add('drawn');
+      if (idx === drawn.length - 1) cell.classList.add('latest');
+    }
+  });
+  updateRecent();
+
+  document.getElementById('configScreen').classList.add('hidden');
+  document.getElementById('startMenuScreen').classList.add('hidden');
+}
+
 function openConfigScreen() {
   document.getElementById('startMenuScreen').classList.add('hidden');
   document.getElementById('configScreen').classList.remove('hidden');
@@ -1423,9 +1505,15 @@ function openConfigScreen() {
 function backToStartMenu() {
   document.getElementById('configScreen').classList.add('hidden');
   document.getElementById('startMenuScreen').classList.remove('hidden');
+  updateContinueButton();
 }
 
 async function startConfiguredGame() {
+  if (appState.saved_game && appState.saved_game.active && (appState.saved_game.drawn || []).length > 0) {
+    const ok = confirm('Existe uma partida em andamento salva. Deseja realmente iniciar um NOVO jogo e zerar o anterior?');
+    if (!ok) return;
+  }
+
   const temaInput = document.getElementById('inputTema').value.trim();
   const spinSec = parseFloat(document.getElementById('inputSpinTime').value);
   const rollSec = parseFloat(document.getElementById('inputRollTime').value);
@@ -1440,7 +1528,6 @@ async function startConfiguredGame() {
   appState.spin_sec = finalSpin;
   appState.roll_sec = finalRoll;
   appState.reveal_sec = finalReveal;
-  await saveState();
 
   gameConfig.theme = finalTema;
   gameConfig.spinDurationMs = finalSpin * 1000;
@@ -1451,20 +1538,24 @@ async function startConfiguredGame() {
   document.title = gameConfig.theme;
 
   resetGameState();
+  await persistActiveGame();
   document.getElementById('configScreen').classList.add('hidden');
   document.getElementById('startMenuScreen').classList.add('hidden');
 }
 
-function returnToMenuFromGame() {
+async function returnToMenuFromGame() {
   if (isSpinning) return;
-  if (drawn.length > 0 && !confirm('Voltar ao Menu Inicial? A partida atual será encerrada.')) return;
   stopAllMedia();
+  await persistActiveGame();
+  updateContinueButton();
   document.getElementById('startMenuScreen').classList.remove('hidden');
 }
 
-function goToConfigFromModal() {
+async function goToMenuFromModal() {
   closeBingoModal();
-  document.getElementById('configScreen').classList.remove('hidden');
+  await persistActiveGame();
+  updateContinueButton();
+  document.getElementById('startMenuScreen').classList.remove('hidden');
 }
 
 // ==========================================================
@@ -1887,6 +1978,7 @@ function finalizeBoardUpdate(num) {
   const cell = document.getElementById(`cell-${num}`);
   if (cell) cell.classList.add('drawn', 'latest');
   updateRecent();
+  persistActiveGame();
 }
 
 function startDraw() {
@@ -1952,7 +2044,11 @@ function resetGameState() {
   updateRecent();
 }
 
-function resetGame() { closeBingoModal(); resetGameState(); }
+async function resetGame() {
+  closeBingoModal();
+  resetGameState();
+  await persistActiveGame();
+}
 
 const confCanvas = document.getElementById('confettiCanvas');
 const confCtx = confCanvas.getContext('2d');
@@ -1989,7 +2085,7 @@ function drawConfetti() {
   if (active) requestAnimationFrame(drawConfetti);
 }
 
-// Inicialização FINAL
+// Inicialização
 loadSavedState();
 shuffleAvailable();
 buildBoard();
